@@ -6,7 +6,7 @@ import FlutterMacOS
 import Foundation
 
 import audioplayers_darwin
-import file_picker_darwin
+import file_picker
 import record_darwin
 
 func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
