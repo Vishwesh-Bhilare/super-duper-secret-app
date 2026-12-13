@@ -323,6 +323,11 @@ class PakshiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'Pakshi',
+        // Disable the overscroll indicator: with Material 3 on Android it is a
+        // StretchingOverscrollIndicator, which elongates the whole UI when the
+        // user drags down past the top of the list.
+        scrollBehavior:
+            const MaterialScrollBehavior().copyWith(overscroll: false),
         theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
         home: const HomePage(),
       );
@@ -517,6 +522,9 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Pakshi')),
       body: ListView(
+        // Clamp instead of bounce/stretch at the edges, so dragging down at
+        // the top doesn't move or elongate the content.
+        physics: const ClampingScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           if (!ready && _error == null)
