@@ -205,6 +205,8 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
       options: InterpreterOptions()..threads = 4);
   final n = chunks.length;
   final fused = List.generate(n, (_) => Float64List(nO));
+  final peakB = List<double>.filled(nO, 0.0); // best BirdNET score per species
+  final peakH = List<double>.filled(nO, 0.0); // best head score per species
 
   for (var t = 0; t < n; t++) {
     interp.getInputTensor(0).data = chunks[t].buffer.asUint8List();
@@ -251,9 +253,12 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
     }
     for (var k = 0; k < nO; k++) {
       final ph = _sigmoid(o[k]);
+      if (ph > peakH[k]) peakH[k] = ph;
       if (labelIdx[k] >= 0) {
         final lg = logits[labelIdx[k]].clamp(-15.0, 15.0).toDouble();
-        fused[t][k] = wB * _sigmoid(lg) + (1 - wB) * ph;
+        final pb = _sigmoid(lg);
+        if (pb > peakB[k]) peakB[k] = pb;
+        fused[t][k] = wB * pb + (1 - wB) * ph;
       } else {
         fused[t][k] = ph;
       }
@@ -293,6 +298,35 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
       });
     }
   }
+  if (!detected.any((d) => (d['confidence'] as double) >= 0.5)) {
+    var bestSpecies = 0;
+    var bestScore = peak[0];
+    for (var k = 1; k < nO; k++) {
+      if (peak[k] > bestScore) {
+        bestSpecies = k;
+        bestScore = peak[k];
+      }
+    }
+    var bestChunk = 0;
+    for (var t = 1; t < n; t++) {
+      if (fused[t][bestSpecies] > fused[bestChunk][bestSpecies]) {
+        bestChunk = t;
+      }
+    }
+    detected
+      ..clear()
+      ..add({
+        'species': names[bestSpecies].replaceAll('_', ' '),
+        'confidence': bestScore,
+        'events': [
+          {
+            'start': bestChunk * 3.0,
+            'end': (bestChunk + 1) * 3.0,
+            'conf': bestScore,
+          }
+        ],
+      });
+  }
   detected.sort((x, y) =>
       (y['confidence'] as double).compareTo(x['confidence'] as double));
 
@@ -300,7 +334,12 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
     ..sort((x, y) => peak[y].compareTo(peak[x]));
   final top = order
       .take(5)
-      .map((k) => {'species': names[k].replaceAll('_', ' '), 'confidence': peak[k]})
+      .map((k) => {
+            'species': names[k].replaceAll('_', ' '),
+            'confidence': peak[k],
+            'birdnet': peakB[k],
+            'head': peakH[k],
+          })
       .toList();
 
   return {
@@ -472,17 +511,38 @@ class _HomePageState extends State<HomePage> {
   Widget _results() {
     final r = _result;
     if (r == null) return const SizedBox.shrink();
+
+    // TEMPORARY debug box: top 5 species with their separate scores
+    final top = (r['top'] as List).cast<Map<String, dynamic>>();
+    final dbg = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        top
+            .map((t) =>
+                '${t['species']}  fused ${((t['confidence'] as double) * 100).round()}'
+                '  birdnet ${((t['birdnet'] as double) * 100).round()}'
+                '  head ${((t['head'] as double) * 100).round()}')
+            .join('\n'),
+        style: const TextStyle(fontSize: 11),
+      ),
+    );
+
     if (r['noConfident'] == true) {
-      return const Card(
-        child: ListTile(
-          leading: Icon(Icons.search_off),
-          title: Text('No confident bird detected'),
+      return Column(children: [
+        dbg,
+        const Card(
+          child: ListTile(
+            leading: Icon(Icons.search_off),
+            title: Text('No confident bird detected'),
+          ),
         ),
-      );
+      ]);
     }
     final detected = (r['detected'] as List).cast<Map<String, dynamic>>();
     return Column(
-      children: detected.map((d) {
+      children: [
+        dbg,
+        ...detected.map((d) {
         final events = (d['events'] as List).cast<Map<String, dynamic>>();
         return Card(
           child: Padding(
@@ -512,7 +572,8 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         );
-      }).toList(),
+        }),
+      ],
     );
   }
 
