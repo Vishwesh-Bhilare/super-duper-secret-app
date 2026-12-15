@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application android:usesCleartextTraffic="true"
-        android:label="pakshi_test"
+        android:label="Pakshi"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

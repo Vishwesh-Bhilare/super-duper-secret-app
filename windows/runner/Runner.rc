@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.pakshi" "\0"
-            VALUE "FileDescription", "pakshi_test" "\0"
+            VALUE "FileDescription", "Pakshi" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "pakshi_test" "\0"
+            VALUE "InternalName", "bird_voice" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.pakshi. All rights reserved." "\0"
-            VALUE "OriginalFilename", "pakshi_test.exe" "\0"
-            VALUE "ProductName", "pakshi_test" "\0"
+            VALUE "OriginalFilename", "bird_voice.exe" "\0"
+            VALUE "ProductName", "Pakshi" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -13,7 +13,7 @@ import java.io.ByteArrayOutputStream
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pakshi/decoder")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "bird_voice/decoder")
             .setMethodCallHandler { call, result ->
                 if (call.method == "decode") {
                     val path = call.argument<String>("path")!!
