@@ -415,6 +415,20 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
   final _player = AudioPlayer();
   Timer? _stopTimer;
   Timer? _elapsedTimer;
+  StreamSubscription<PlayerState>? _playerStateSub;
+  StreamSubscription<Duration>? _positionSub;
+
+  /// Live full-recording playback for the results screen's play/pause
+  /// button; driven by the player's own state/position streams below.
+  final _fullProgress = ValueNotifier<PlaybackProgress>(
+    PlaybackProgress.stopped,
+  );
+
+  /// True while the player is playing the full recording (as opposed to a
+  /// bird clip), so player events drive [_fullProgress] only then.
+  bool _fullPlayback = false;
+  Duration? _fullEnd;
+  Duration _position = Duration.zero;
   HeadData? _head;
   String? _modelPath;
   String? _path;
@@ -429,7 +443,51 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
   @override
   void initState() {
     super.initState();
+    _listenToPlayer();
     _init();
+  }
+
+  /// Mirrors the player's position/state into [_fullProgress] while a
+  /// full recording is playing, so the results button's icon and
+  /// elapsed/total time follow the actual audio (~200 ms updates).
+  void _listenToPlayer() {
+    _positionSub = _player.onPositionChanged.listen((pos) {
+      _position = pos;
+      if (!_fullPlayback) return;
+      _fullProgress.value = PlaybackProgress(
+        _fullProgress.value.isPaused
+            ? PlaybackStatus.paused
+            : PlaybackStatus.playing,
+        pos,
+      );
+    });
+    _playerStateSub = _player.onPlayerStateChanged.listen((state) {
+      if (!_fullPlayback) return;
+      switch (state) {
+        case PlayerState.playing:
+          _fullProgress.value = PlaybackProgress(
+            PlaybackStatus.playing,
+            _position,
+          );
+        case PlayerState.paused:
+          _fullProgress.value = PlaybackProgress(
+            PlaybackStatus.paused,
+            _position,
+          );
+        case PlayerState.stopped:
+        case PlayerState.completed:
+        case PlayerState.disposed:
+          _resetFullProgress();
+      }
+    });
+  }
+
+  void _resetFullProgress() {
+    _fullPlayback = false;
+    _fullEnd = null;
+    _position = Duration.zero;
+    _stopTimer?.cancel();
+    _fullProgress.value = PlaybackProgress.stopped;
   }
 
   Future<void> _init() async {
@@ -460,6 +518,9 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
   void dispose() {
     _stopTimer?.cancel();
     _elapsedTimer?.cancel();
+    _positionSub?.cancel();
+    _playerStateSub?.cancel();
+    _fullProgress.dispose();
     _rec.dispose();
     _player.dispose();
     super.dispose();
@@ -584,10 +645,13 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
             duration: duration,
             catalog: _catalog,
             onPlayClip: _playClip,
+            onPlayFullRecording: () => _playFullRecording(duration),
+            onPauseFullRecording: _pauseFullRecording,
+            fullRecordingProgress: _fullProgress,
           ),
         ),
       );
-      _stopTimer?.cancel();
+      _resetFullProgress();
       await _player.stop();
     } catch (e) {
       if (mounted) setState(() => _error = 'Analysis failed: $e');
@@ -596,18 +660,69 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
     }
   }
 
-  void _playClip(Detection bird, ClipRange clip) => _playEvent(
-    clip.start.inMilliseconds / 1000,
-    clip.end.inMilliseconds / 1000,
-  );
+  void _playClip(Detection bird, ClipRange clip) {
+    // A clip takes over the player: the full-recording button goes back
+    // to its stopped/play state instead of tracking the clip position.
+    _resetFullProgress();
+    _playEvent(
+      clip.start.inMilliseconds / 1000,
+      clip.end.inMilliseconds / 1000,
+    );
+  }
 
-  Future<void> _playEvent(num start, num end) async {
+  /// Plays the whole recording from the start, not just a bird's clip.
+  /// When it is paused, tapping play again resumes where it left off.
+  void _playFullRecording(Duration duration) {
+    if (_fullPlayback && _player.state == PlayerState.paused) {
+      _resumeFullRecording();
+      return;
+    }
+    _playEvent(0, duration.inMilliseconds / 1000, isFullRecording: true);
+  }
+
+  /// Pauses full-recording playback, keeping the current position so the
+  /// next play tap resumes from there. The end-of-recording stop timer is
+  /// cancelled here and re-armed with the remaining time on resume.
+  void _pauseFullRecording() {
+    if (!_fullPlayback || _player.state != PlayerState.playing) return;
+    _stopTimer?.cancel();
+    _player.pause();
+    _fullProgress.value = PlaybackProgress(PlaybackStatus.paused, _position);
+  }
+
+  Future<void> _resumeFullRecording() async {
+    await _player.resume();
+    final pos = await _player.getCurrentPosition() ?? _position;
+    _position = pos;
+    _fullProgress.value = PlaybackProgress(PlaybackStatus.playing, pos);
+    final end = _fullEnd;
+    if (end != null) {
+      final remaining = end - pos;
+      _stopTimer?.cancel();
+      _stopTimer = Timer(
+        remaining > Duration.zero ? remaining : Duration.zero,
+        _player.stop,
+      );
+    }
+  }
+
+  Future<void> _playEvent(
+    num start,
+    num end, {
+    bool isFullRecording = false,
+  }) async {
     final path = _path;
     if (path == null) {
       debugPrint('Pakshi: clip tapped but no audio file is loaded');
       return;
     }
     _stopTimer?.cancel();
+    if (isFullRecording) {
+      _fullPlayback = true;
+      _fullEnd = Duration(milliseconds: (end * 1000).round());
+      _position = Duration(milliseconds: (start * 1000).round());
+      _fullProgress.value = PlaybackProgress(PlaybackStatus.playing, _position);
+    }
     try {
       // The recorder leaves the Darwin audio session in playAndRecord;
       // reset it to the default playback context so AVPlayer output is
@@ -625,6 +740,7 @@ class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
       // Previously this error was swallowed (fire-and-forget tap handler),
       // so a failed play looked like a dead clip with no diagnostics.
       debugPrint('Pakshi: clip playback failed: $e');
+      if (isFullRecording) _resetFullProgress();
       if (mounted) setState(() => _error = 'Could not play clip: $e');
       return;
     }
