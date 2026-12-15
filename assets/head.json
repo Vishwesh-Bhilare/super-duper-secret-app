@@ -139,9 +139,9 @@
  "n_hidden": 512,
  "n_out": 66,
  "params": {
-  "w_birdnet": 0.7,
-  "t_high": 0.5,
-  "t_low": 0.25,
+  "w_birdnet": 0.35,
+  "t_high": 0.4,
+  "t_low": 0.2,
   "merge_gap": 3.0
  }
 }

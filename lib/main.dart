@@ -13,22 +13,41 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 
+import 'ui/bird_catalog.dart';
+import 'ui/home_screen.dart';
+import 'ui/library_screen.dart';
+import 'ui/models.dart';
+import 'ui/results_screen.dart';
+import 'ui/theme.dart';
+
 const int kRate = 48000;
 const int kChunk = 144000; // 3 s at 48 kHz
-const int kMinChunk = 72000; // 1.5 s, shorter tails are dropped (same as birdnetlib)
+const int kMinChunk =
+    72000; // 1.5 s, shorter tails are dropped (same as birdnetlib)
 const int kEmbed = 1024;
-const String kModelFile = 'birdnet_emb_v1.tflite'; // bump if you re-export the model
-const MethodChannel _decoder = MethodChannel('pakshi/decoder');
+const String kModelFile =
+    'birdnet_emb_v1.tflite'; // bump if you re-export the model
+const MethodChannel _decoder = MethodChannel('bird_voice/decoder');
 
-void main() => runApp(const PakshiApp());
+void main() => runApp(const BirdVoiceApp());
 
 // ---------------------------------------------------------------------------
 // trained head + metadata (assets/head.json, assets/head.bin)
 // ---------------------------------------------------------------------------
 
 class HeadData {
-  HeadData(this.names, this.labelIdx, this.nIn, this.nHidden, this.nOut, this.w1,
-      this.b1, this.w2, this.b2, this.params);
+  HeadData(
+    this.names,
+    this.labelIdx,
+    this.nIn,
+    this.nHidden,
+    this.nOut,
+    this.w1,
+    this.b1,
+    this.w2,
+    this.b2,
+    this.params,
+  );
   final List<String> names;
   final List<int> labelIdx;
   final int nIn, nHidden, nOut;
@@ -36,13 +55,13 @@ class HeadData {
   final Map<String, dynamic> params;
 
   static Future<HeadData> load() async {
-    final meta = jsonDecode(await rootBundle.loadString('assets/head.json'))
-        as Map<String, dynamic>;
+    final meta = jsonDecode(
+      await rootBundle.loadString('assets/head.json'),
+    ) as Map<String, dynamic>;
     final bd = await rootBundle.load('assets/head.bin');
     final f = Uint8List.fromList(
-            bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes))
-        .buffer
-        .asFloat32List();
+      bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes),
+    ).buffer.asFloat32List();
     final nIn = meta['n_in'] as int;
     final nH = meta['n_hidden'] as int;
     final nO = meta['n_out'] as int;
@@ -119,8 +138,9 @@ _Pcm _parseWav(Uint8List b) {
 }
 
 Future<_Pcm> _decodeNative(String path) async {
-  final r = await _decoder
-      .invokeMapMethod<String, dynamic>('decode', {'path': path});
+  final r = await _decoder.invokeMapMethod<String, dynamic>('decode', {
+    'path': path,
+  });
   final pcm = r!['pcm'] as Uint8List;
   final bd = ByteData.sublistView(pcm);
   final n = pcm.length ~/ 2;
@@ -164,7 +184,8 @@ Future<Float32List> _prep(Float32List x, int ch, int rate) =>
 
 Future<Float32List> loadAudio48k(String path) async {
   final bytes = await File(path).readAsBytes();
-  final isWav = bytes.length > 12 &&
+  final isWav =
+      bytes.length > 12 &&
       String.fromCharCodes(bytes.sublist(0, 4)) == 'RIFF' &&
       String.fromCharCodes(bytes.sublist(8, 12)) == 'WAVE';
   final pcm = isWav ? _parseWav(bytes) : await _decodeNative(path);
@@ -198,19 +219,27 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
     chunks.add(c);
   }
   if (chunks.isEmpty) {
-    return {'error': 'The audio is too short to analyse (need at least 3 seconds).'};
+    return {
+      'error': 'The audio is too short to analyse (need at least 3 seconds).',
+    };
   }
 
-  final interp = Interpreter.fromFile(File(a['modelPath'] as String),
-      options: InterpreterOptions()..threads = 4);
+  final interp = Interpreter.fromFile(
+    File(a['modelPath'] as String),
+    options: InterpreterOptions()..threads = 4,
+  );
   final n = chunks.length;
   final fused = List.generate(n, (_) => Float64List(nO));
+  final peakB = List<double>.filled(nO, 0.0); // best BirdNET score per species
+  final peakH = List<double>.filled(nO, 0.0); // best head score per species
 
   for (var t = 0; t < n; t++) {
     interp.getInputTensor(0).data = chunks[t].buffer.asUint8List();
     interp.invoke();
-    var o0 = Uint8List.fromList(interp.getOutputTensor(0).data).buffer.asFloat32List();
-    var o1 = Uint8List.fromList(interp.getOutputTensor(1).data).buffer.asFloat32List();
+    var o0 = Uint8List.fromList(interp.getOutputTensor(0).data).buffer
+        .asFloat32List();
+    var o1 = Uint8List.fromList(interp.getOutputTensor(1).data).buffer
+        .asFloat32List();
     var logits = o0, emb = o1;
     if (o0.length == kEmbed && o1.length != kEmbed) {
       logits = o1;
@@ -251,9 +280,12 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
     }
     for (var k = 0; k < nO; k++) {
       final ph = _sigmoid(o[k]);
+      if (ph > peakH[k]) peakH[k] = ph;
       if (labelIdx[k] >= 0) {
         final lg = logits[labelIdx[k]].clamp(-15.0, 15.0).toDouble();
-        fused[t][k] = wB * _sigmoid(lg) + (1 - wB) * ph;
+        final pb = _sigmoid(lg);
+        if (pb > peakB[k]) peakB[k] = pb;
+        fused[t][k] = wB * pb + (1 - wB) * ph;
       } else {
         fused[t][k] = ph;
       }
@@ -293,14 +325,51 @@ Map<String, dynamic> analyzeIsolate(Map<String, dynamic> a) {
       });
     }
   }
-  detected.sort((x, y) =>
-      (y['confidence'] as double).compareTo(x['confidence'] as double));
+  if (!detected.any((d) => (d['confidence'] as double) >= 0.5)) {
+    var bestSpecies = 0;
+    var bestScore = peak[0];
+    for (var k = 1; k < nO; k++) {
+      if (peak[k] > bestScore) {
+        bestSpecies = k;
+        bestScore = peak[k];
+      }
+    }
+    var bestChunk = 0;
+    for (var t = 1; t < n; t++) {
+      if (fused[t][bestSpecies] > fused[bestChunk][bestSpecies]) {
+        bestChunk = t;
+      }
+    }
+    detected
+      ..clear()
+      ..add({
+        'species': names[bestSpecies].replaceAll('_', ' '),
+        'confidence': bestScore,
+        'events': [
+          {
+            'start': bestChunk * 3.0,
+            'end': (bestChunk + 1) * 3.0,
+            'conf': bestScore,
+          },
+        ],
+      });
+  }
+  detected.sort(
+    (x, y) => (y['confidence'] as double).compareTo(x['confidence'] as double),
+  );
 
   final order = List<int>.generate(nO, (i) => i)
     ..sort((x, y) => peak[y].compareTo(peak[x]));
   final top = order
       .take(5)
-      .map((k) => {'species': names[k].replaceAll('_', ' '), 'confidence': peak[k]})
+      .map(
+        (k) => {
+          'species': names[k].replaceAll('_', ' '),
+          'confidence': peak[k],
+          'birdnet': peakB[k],
+          'head': peakH[k],
+        },
+      )
       .toList();
 
   return {
@@ -315,36 +384,47 @@ Future<Map<String, dynamic>> runAnalysis(Map<String, dynamic> args) =>
     Isolate.run(() => analyzeIsolate(args));
 
 // ---------------------------------------------------------------------------
-// UI
+// app shell: wires the lib/ui/ screens (home + results + detail + library)
+// to recording, on-device analysis and clip playback
 // ---------------------------------------------------------------------------
 
-class PakshiApp extends StatelessWidget {
-  const PakshiApp({super.key});
+class BirdVoiceApp extends StatelessWidget {
+  const BirdVoiceApp({super.key});
+
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'Pakshi',
-        theme: ThemeData(colorSchemeSeed: Colors.teal, useMaterial3: true),
-        home: const HomePage(),
-      );
+    title: 'Pakshi',
+    debugShowCheckedModeBanner: false,
+    // Disable the overscroll indicator: with Material 3 on Android it is a
+    // StretchingOverscrollIndicator, which elongates the whole UI when the
+    // user drags down past the top of the list.
+    scrollBehavior: const MaterialScrollBehavior().copyWith(overscroll: false),
+    theme: birdVoiceTheme(),
+    home: const BirdVoiceHomePage(),
+  );
 }
 
-class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+class BirdVoiceHomePage extends StatefulWidget {
+  const BirdVoiceHomePage({super.key});
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<BirdVoiceHomePage> createState() => _BirdVoiceHomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _BirdVoiceHomePageState extends State<BirdVoiceHomePage> {
   final _rec = AudioRecorder();
   final _player = AudioPlayer();
   Timer? _stopTimer;
+  Timer? _elapsedTimer;
   HeadData? _head;
   String? _modelPath;
   String? _path;
   bool _recording = false;
   bool _busy = false;
+  int _elapsedSeconds = 0;
   String? _error;
-  Map<String, dynamic>? _result;
+  Map<String, BirdInfo> _catalog = const {};
+
+  bool get _ready => _head != null && _modelPath != null;
 
   @override
   void initState() {
@@ -359,14 +439,17 @@ class _HomePageState extends State<HomePage> {
       if (!await f.exists()) {
         final data = await rootBundle.load('assets/birdnet_emb.tflite');
         await f.writeAsBytes(
-            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-            flush: true);
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
       }
       final head = await HeadData.load();
+      final catalog = await loadBirdCatalog();
       if (!mounted) return;
       setState(() {
         _modelPath = f.path;
         _head = head;
+        _catalog = catalog;
       });
     } catch (e) {
       if (mounted) setState(() => _error = 'Failed to load model: $e');
@@ -376,36 +459,46 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _stopTimer?.cancel();
+    _elapsedTimer?.cancel();
     _rec.dispose();
     _player.dispose();
     super.dispose();
   }
 
-  String _fmt(num s) {
-    final t = s.round();
-    return '${t ~/ 60}:${(t % 60).toString().padLeft(2, '0')}';
-  }
-
   Future<void> _toggleRecord() async {
     if (_recording) {
+      _elapsedTimer?.cancel();
       final p = await _rec.stop();
-      setState(() => _recording = false);
+      if (mounted) setState(() => _recording = false);
       if (p != null) await _analyze(p);
       return;
     }
     if (!await _rec.hasPermission()) {
-      setState(() => _error = 'Microphone permission denied.');
+      if (mounted) setState(() => _error = 'Microphone permission denied.');
       return;
     }
     final dir = await getTemporaryDirectory();
+    // On macOS getTemporaryDirectory() can return a path that does not
+    // exist yet (first run); the recorder cannot create the file then.
+    await dir.create(recursive: true);
     final p = '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.wav';
     await _rec.start(
-        const RecordConfig(
-            encoder: AudioEncoder.wav, sampleRate: kRate, numChannels: 1),
-        path: p);
+      const RecordConfig(
+        encoder: AudioEncoder.wav,
+        sampleRate: kRate,
+        numChannels: 1,
+      ),
+      path: p,
+    );
+    if (!mounted) return;
     setState(() {
       _recording = true;
+      _elapsedSeconds = 0;
       _error = null;
+    });
+    _elapsedTimer?.cancel();
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _elapsedSeconds++);
     });
   }
 
@@ -415,13 +508,47 @@ class _HomePageState extends State<HomePage> {
     if (p != null) await _analyze(p);
   }
 
+  /// Maps the isolate result onto the results-screen models: confident
+  /// detections (with their clips) plus any strong runner-up from the
+  /// top-5 peaks. The results screen only displays birds scoring above
+  /// 50%, or — if none do — the single highest-scoring bird.
+  List<Detection> _toDetections(Map<String, dynamic> res) {
+    final detections = <Detection>[];
+    final seen = <String>{};
+    for (final d in (res['detected'] as List).cast<Map<String, dynamic>>()) {
+      final name = d['species'] as String;
+      seen.add(name);
+      detections.add(
+        Detection(
+          name: name,
+          score: (d['confidence'] as num).toDouble(),
+          clips: [
+            for (final e in (d['events'] as List).cast<Map<String, dynamic>>())
+              ClipRange(
+                Duration(seconds: (e['start'] as num).round()),
+                Duration(seconds: (e['end'] as num).round()),
+              ),
+          ],
+        ),
+      );
+    }
+    for (final t in (res['top'] as List).cast<Map<String, dynamic>>()) {
+      final name = t['species'] as String;
+      final score = (t['confidence'] as num).toDouble();
+      if (!seen.contains(name) && score >= 0.2) {
+        detections.add(Detection(name: name, score: score, clips: const []));
+      }
+    }
+    detections.sort((a, b) => b.score.compareTo(a.score));
+    return detections;
+  }
+
   Future<void> _analyze(String path) async {
     final h = _head;
     if (h == null || _modelPath == null) return;
     setState(() {
       _busy = true;
       _error = null;
-      _result = null;
       _path = path;
     });
     try {
@@ -443,123 +570,93 @@ class _HomePageState extends State<HomePage> {
         'tLow': (h.params['t_low'] as num).toDouble(),
         'mergeGap': (h.params['merge_gap'] as num).toDouble(),
       });
+      if (!mounted) return;
       if (res['error'] != null) {
-        _error = res['error'] as String;
-      } else {
-        _result = res;
+        setState(() => _error = res['error'] as String);
+        return;
       }
+      final detections = _toDetections(res);
+      final duration = Duration(seconds: (res['duration'] as num).round());
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => ResultsScreen(
+            detections: detections,
+            duration: duration,
+            catalog: _catalog,
+            onPlayClip: _playClip,
+          ),
+        ),
+      );
+      _stopTimer?.cancel();
+      await _player.stop();
     } catch (e) {
-      _error = 'Analysis failed: $e';
+      if (mounted) setState(() => _error = 'Analysis failed: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  void _playClip(Detection bird, ClipRange clip) => _playEvent(
+    clip.start.inMilliseconds / 1000,
+    clip.end.inMilliseconds / 1000,
+  );
+
   Future<void> _playEvent(num start, num end) async {
-    if (_path == null) return;
+    final path = _path;
+    if (path == null) {
+      debugPrint('Pakshi: clip tapped but no audio file is loaded');
+      return;
+    }
     _stopTimer?.cancel();
-    await _player.play(DeviceFileSource(_path!),
-        position: Duration(milliseconds: (start * 1000).round()));
+    try {
+      // The recorder leaves the Darwin audio session in playAndRecord;
+      // reset it to the default playback context so AVPlayer output is
+      // audible. Best-effort only: playback must go on either way.
+      try {
+        await _player.setAudioContext(AudioContext());
+      } catch (e) {
+        debugPrint('Pakshi: setAudioContext failed (continuing): $e');
+      }
+      await _player.play(
+        DeviceFileSource(path),
+        position: Duration(milliseconds: (start * 1000).round()),
+      );
+    } catch (e) {
+      // Previously this error was swallowed (fire-and-forget tap handler),
+      // so a failed play looked like a dead clip with no diagnostics.
+      debugPrint('Pakshi: clip playback failed: $e');
+      if (mounted) setState(() => _error = 'Could not play clip: $e');
+      return;
+    }
     _stopTimer = Timer(
-        Duration(milliseconds: ((end - start) * 1000).round()), _player.stop);
+      Duration(milliseconds: ((end - start) * 1000).round()),
+      _player.stop,
+    );
   }
 
-  Widget _results() {
-    final r = _result;
-    if (r == null) return const SizedBox.shrink();
-    if (r['noConfident'] == true) {
-      return const Card(
-        child: ListTile(
-          leading: Icon(Icons.search_off),
-          title: Text('No confident bird detected'),
-        ),
-      );
-    }
-    final detected = (r['detected'] as List).cast<Map<String, dynamic>>();
-    return Column(
-      children: detected.map((d) {
-        final events = (d['events'] as List).cast<Map<String, dynamic>>();
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Expanded(
-                      child: Text(d['species'] as String,
-                          style: Theme.of(context).textTheme.titleMedium)),
-                  Text('${((d['confidence'] as double) * 100).round()}%'),
-                ]),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: events.map((e) {
-                    final s = e['start'] as double, en = e['end'] as double;
-                    return ActionChip(
-                      avatar: const Icon(Icons.play_arrow, size: 18),
-                      label: Text('${_fmt(s)}-${_fmt(en)}'),
-                      onPressed: () => _playEvent(s, en),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-        );
-      }).toList(),
-    );
+  void _openLibrary() {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => LibraryScreen(catalog: _catalog)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final ready = _head != null;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Pakshi')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!ready && _error == null)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text('Loading model...'),
-            ),
-          Row(children: [
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: (_busy || !ready) ? null : _toggleRecord,
-                icon: Icon(_recording ? Icons.stop : Icons.mic),
-                label: Text(_recording ? 'Stop' : 'Record'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: (_busy || _recording || !ready) ? null : _pick,
-                icon: const Icon(Icons.audio_file),
-                label: const Text('Pick file'),
-              ),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          if (_busy)
-            const Center(
-                child: Column(children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 8),
-              Text('Analysing on device...'),
-            ])),
-          if (_error != null)
-            Text(_error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (_result != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text('Duration: ${_fmt(_result!['duration'] as num)}'),
-            ),
-          _results(),
-        ],
-      ),
+    return HomeScreen(
+      onRecord: (_busy || !_ready) ? null : _toggleRecord,
+      onPickFile: (_busy || _recording || !_ready) ? null : _pick,
+      onLibrary: _catalog.isEmpty ? null : _openLibrary,
+      isRecording: _recording,
+      elapsed: formatDuration(Duration(seconds: _elapsedSeconds)),
+      busy: _busy,
+      statusText: _busy
+          ? 'Analysing on device…'
+          : _error != null && !_ready
+          ? 'Model unavailable'
+          : _ready
+          ? null
+          : 'Warming up the field guide…',
+      error: _error,
     );
   }
 }

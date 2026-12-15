@@ -1,6 +1,21 @@
-# pakshi_test
+# Pakshi
 
-a very hateful project team
+Record a bird, pick an audio file, and Pakshi identifies the birds
+in it on-device (BirdNET embeddings + a trained head, see `lib/main.dart`).
+
+## Pakshi · पक्षी — field guide
+
+**Pakshi** (पक्षी, "bird" in Marathi/Hindi) is also the
+searchable field guide to every species the classifier supports
+(`lib/ui/pakshi_screen.dart`, opened from "Pakshi · पक्षी — browse birds"
+on the home screen).
+
+- Search by English name, scientific name, or Pakshi name — in
+  Devanagari or Roman script (e.g. `chimani`, `खंड्या`, `popat`).
+- Cards and detail pages show the Pakshi name where one is known, e.g.
+  House Sparrow — पक्षी: चिमणी · chimani.
+- Pakshi names live in `pakshiBirdNames` in `lib/ui/bird_catalog.dart`;
+  add an entry there to cover more species.
 
 ## Getting Started
 

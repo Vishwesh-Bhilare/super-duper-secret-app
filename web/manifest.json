@@ -1,6 +1,6 @@
 {
-    "name": "pakshi_test",
-    "short_name": "pakshi_test",
+    "name": "Pakshi",
+    "short_name": "Pakshi",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

@@ -1,0 +1,69 @@
+# Species used by the Pakshi classifier (assets/head.json) -- Maharashtra birds.
+# One species per line: "Common name" or "Common name|Alternative name".
+# The first name is used as the asset file name (underscored).
+Ashy Drongo
+Ashy Prinia
+Asian Brown Flycatcher
+Asian Koel
+Bank Myna
+Barn Swallow
+Baya Weaver
+Black-rumped Flameback
+Black Drongo
+Black Kite
+Blue-tailed Bee-eater
+Brahminy Kite
+Brown-headed Barbet
+Changeable Hawk-Eagle
+Common Hawk-Cuckoo
+Common Iora
+Common Kingfisher
+Common Myna
+Common Tailorbird
+Coppersmith Barbet
+Crested Serpent Eagle
+Eurasian Collared Dove
+Greater Coucal
+Green Bee-eater
+House Crow
+House Sparrow
+Indian Cuckoo
+Indian Grey Hornbill
+Indian Nightjar
+Indian Paradise Flycatcher
+Indian Peafowl
+Indian Pond Heron
+Indian Robin
+Indian Roller
+Indian Scimitar Babbler
+Indian Silverbill
+Jungle Babbler
+Jungle Owlet
+Jungle Prinia
+Large-billed Crow
+Little Egret
+Malabar Trogon
+Malabar Whistling Thrush
+Paddyfield Pipit
+Pied Kingfisher
+Plain Prinia
+Purple Sunbird
+Red-vented Bulbul
+Red-whiskered Bulbul
+Rock Dove
+Rose-ringed Parakeet
+Scaly-breasted Munia
+Scarlet Minivet
+Shikra
+Small Minivet
+Spotted Dove
+Spotted Owlet
+Stork-billed Kingfisher
+Tawny-bellied Babbler
+Tickell's Blue Flycatcher
+Verditer Flycatcher
+White-browed Fantail
+White-rumped Munia
+White-throated Kingfisher
+Yellow-billed Babbler
+Zitting Cisticola
