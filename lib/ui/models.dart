@@ -15,6 +15,36 @@ class ClipRange {
   String get label => '${formatDuration(start)}–${formatDuration(end)}';
 }
 
+enum PlaybackStatus { stopped, playing, paused }
+
+/// Live state of full-recording playback, as reported by whoever owns the
+/// audio player: whether it is playing/paused and how far through it is.
+/// The results screen's play/pause button listens to this so its icon and
+/// elapsed/total time track the actual audio instead of staying at 0:00.
+class PlaybackProgress {
+  const PlaybackProgress(this.status, this.position);
+
+  static const stopped = PlaybackProgress(
+    PlaybackStatus.stopped,
+    Duration.zero,
+  );
+
+  final PlaybackStatus status;
+  final Duration position;
+
+  bool get isPlaying => status == PlaybackStatus.playing;
+  bool get isPaused => status == PlaybackStatus.paused;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PlaybackProgress &&
+      other.status == status &&
+      other.position == position;
+
+  @override
+  int get hashCode => Object.hash(status, position);
+}
+
 /// One species found in a recording. Mapped from the on-device model output.
 class Detection {
   const Detection({

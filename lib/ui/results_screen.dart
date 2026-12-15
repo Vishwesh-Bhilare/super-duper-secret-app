@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
@@ -10,12 +11,20 @@ typedef PlayClip = void Function(Detection bird, ClipRange clip);
 
 /// Detected birds for one recording.
 /// [onPlayClip] should seek/play your audio player to the clip range.
+/// [onPlayFullRecording] should play (or resume) the whole recording from
+/// the start; it is shown as a play/pause button at the top of the screen,
+/// above the per-bird clip chips (which only play where each bird was
+/// heard). [onPauseFullRecording] pauses it, and [fullRecordingProgress]
+/// reports the live position so the button shows elapsed/total time.
 class ResultsScreen extends StatelessWidget {
   const ResultsScreen({
     super.key,
     required this.detections,
     required this.duration,
     this.onPlayClip,
+    this.onPlayFullRecording,
+    this.onPauseFullRecording,
+    this.fullRecordingProgress,
     this.onBack,
     this.threshold = 0.5,
     this.fallbackMinScore = 0.25,
@@ -27,6 +36,21 @@ class ResultsScreen extends StatelessWidget {
   final List<Detection> detections;
   final Duration duration;
   final PlayClip? onPlayClip;
+
+  /// Plays the full recording from 0 to [duration] (or resumes it when
+  /// paused). Unlike [onPlayClip], which only plays the moment a bird was
+  /// heard, this plays everything. Hidden when null (e.g. previews/tests
+  /// with no audio to play).
+  final VoidCallback? onPlayFullRecording;
+
+  /// Pauses full-recording playback. Tapping the button while it is
+  /// playing calls this instead of [onPlayFullRecording].
+  final VoidCallback? onPauseFullRecording;
+
+  /// Live full-recording position/status for the play/pause button's icon
+  /// and elapsed/total time. When null the button just fires
+  /// [onPlayFullRecording] on every tap and always shows the full range.
+  final ValueListenable<PlaybackProgress>? fullRecordingProgress;
 
   /// Species catalogue keyed by common name (defaults to the sample profiles).
   final Map<String, BirdInfo> catalog;
@@ -63,6 +87,32 @@ class ResultsScreen extends StatelessWidget {
               onBack: onBack,
             ),
           ),
+          // Full-recording playback sits on top, above the soundscape and
+          // the per-bird clips, so the whole recording is always reachable
+          // even when no bird was confidently detected.
+          if (onPlayFullRecording != null && duration > Duration.zero)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              sliver: SliverToBoxAdapter(
+                child: fullRecordingProgress == null
+                    ? _PlayFullRecordingButton(
+                        duration: duration,
+                        progress: PlaybackProgress.stopped,
+                        onPlay: onPlayFullRecording,
+                        onPause: onPauseFullRecording,
+                      )
+                    : ValueListenableBuilder<PlaybackProgress>(
+                        valueListenable: fullRecordingProgress!,
+                        builder: (context, progress, _) =>
+                            _PlayFullRecordingButton(
+                              duration: duration,
+                              progress: progress,
+                              onPlay: onPlayFullRecording,
+                              onPause: onPauseFullRecording,
+                            ),
+                      ),
+              ),
+            ),
           if (shown.isNotEmpty)
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -200,6 +250,121 @@ class _Header extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Play/pause button for the full recording at the top of the results:
+/// plays the recording from the start, unlike the per-bird [ClipChip]s
+/// below it, which only play where that bird was heard. While playing the
+/// icon becomes a pause button and the time counts up from the start
+/// towards the total; tapping again pauses (and tapping once more
+/// resumes where it left off).
+class _PlayFullRecordingButton extends StatelessWidget {
+  const _PlayFullRecordingButton({
+    required this.duration,
+    required this.progress,
+    required this.onPlay,
+    this.onPause,
+  });
+  final Duration duration;
+  final PlaybackProgress progress;
+  final VoidCallback? onPlay;
+  final VoidCallback? onPause;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPlaying = progress.isPlaying;
+    final position = progress.position < Duration.zero
+        ? Duration.zero
+        : (progress.position > duration ? duration : progress.position);
+    // Stopped shows the whole range; once started it shows how far
+    // through the recording playback actually is (e.g. 0:05 / 0:30).
+    final timeLabel = progress.status == PlaybackStatus.stopped
+        ? ClipRange(Duration.zero, duration).label
+        : '${formatDuration(position)} / ${formatDuration(duration)}';
+    final title = isPlaying
+        ? 'Pause recording'
+        : progress.isPaused
+        ? 'Resume recording'
+        : 'Play full recording';
+    final fraction = duration.inMilliseconds <= 0
+        ? 0.0
+        : position.inMilliseconds / duration.inMilliseconds;
+    return Semantics(
+      button: true,
+      label: '$title, $timeLabel',
+      child: Material(
+        color: BirdVoiceColors.forest,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          // While playing the tap pauses; otherwise it plays/resumes.
+          // Callers without a pause callback keep the old behaviour of
+          // firing onPlay on every tap.
+          onTap: isPlaying && onPause != null ? onPause : onPlay,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: BirdVoiceColors.gold,
+                    ),
+                    child: Icon(
+                      isPlaying
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                      size: 24,
+                      color: BirdVoiceColors.forest,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFFFF8E6),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          timeLabel,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFFDBE8D8),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(
+                          value: fraction,
+                          minHeight: 4,
+                          borderRadius: BorderRadius.circular(99),
+                          backgroundColor: const Color(0x33FFF8E6),
+                          valueColor: const AlwaysStoppedAnimation(
+                            BirdVoiceColors.gold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

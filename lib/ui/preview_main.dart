@@ -54,6 +54,48 @@ class _Preview extends StatelessWidget {
   // onPlayClip was passed and every clip chip was dead).
   static final _player = AudioPlayer();
   static String? _tonePath;
+  static final _fullProgress = ValueNotifier<PlaybackProgress>(
+    PlaybackProgress.stopped,
+  );
+  static bool _fullPlayback = false;
+  static bool _listening = false;
+  static Duration _previewPosition = Duration.zero;
+
+  static void _ensureListening() {
+    if (_listening) return;
+    _listening = true;
+    _player.onPositionChanged.listen((pos) {
+      _previewPosition = pos;
+      if (!_fullPlayback) return;
+      _fullProgress.value = PlaybackProgress(
+        _fullProgress.value.isPaused
+            ? PlaybackStatus.paused
+            : PlaybackStatus.playing,
+        pos,
+      );
+    });
+    _player.onPlayerStateChanged.listen((state) {
+      if (!_fullPlayback) return;
+      switch (state) {
+        case PlayerState.playing:
+          _fullProgress.value = PlaybackProgress(
+            PlaybackStatus.playing,
+            _previewPosition,
+          );
+        case PlayerState.paused:
+          _fullProgress.value = PlaybackProgress(
+            PlaybackStatus.paused,
+            _previewPosition,
+          );
+        case PlayerState.stopped:
+        case PlayerState.completed:
+        case PlayerState.disposed:
+          _fullPlayback = false;
+          _previewPosition = Duration.zero;
+          _fullProgress.value = PlaybackProgress.stopped;
+      }
+    });
+  }
 
   static Future<String> _tone() async {
     final cached = _tonePath;
@@ -101,12 +143,51 @@ class _Preview extends StatelessWidget {
   }
 
   static Future<void> _playTone(Detection bird, ClipRange clip) async {
+    _ensureListening();
+    _fullPlayback = false;
+    _previewPosition = Duration.zero;
+    _fullProgress.value = PlaybackProgress.stopped;
     try {
       final path = await _tone();
       await _player.play(DeviceFileSource(path), position: clip.start);
     } catch (e) {
       debugPrint('Pakshi preview: clip playback failed: $e');
     }
+  }
+
+  static Future<void> _playFullTone() async {
+    _ensureListening();
+    try {
+      if (_fullPlayback && _player.state == PlayerState.paused) {
+        await _player.resume();
+        _fullProgress.value = PlaybackProgress(
+          PlaybackStatus.playing,
+          _previewPosition,
+        );
+        return;
+      }
+      _fullPlayback = true;
+      _previewPosition = Duration.zero;
+      _fullProgress.value = PlaybackProgress(
+        PlaybackStatus.playing,
+        Duration.zero,
+      );
+      final path = await _tone();
+      await _player.play(DeviceFileSource(path), position: Duration.zero);
+    } catch (e) {
+      _fullPlayback = false;
+      _fullProgress.value = PlaybackProgress.stopped;
+      debugPrint('Pakshi preview: full recording playback failed: $e');
+    }
+  }
+
+  static Future<void> _pauseFullTone() async {
+    if (!_fullPlayback || _player.state != PlayerState.playing) return;
+    await _player.pause();
+    _fullProgress.value = PlaybackProgress(
+      PlaybackStatus.paused,
+      _previewPosition,
+    );
   }
 
   @override
@@ -124,6 +205,9 @@ class _Preview extends StatelessWidget {
                 duration: const Duration(minutes: 2, seconds: 57),
                 catalog: sampleBirdCatalog,
                 onPlayClip: _playTone,
+                onPlayFullRecording: _playFullTone,
+                onPauseFullRecording: _pauseFullTone,
+                fullRecordingProgress: _fullProgress,
               ),
             ),
           ),
@@ -134,6 +218,9 @@ class _Preview extends StatelessWidget {
                 duration: const Duration(minutes: 2, seconds: 57),
                 catalog: sampleBirdCatalog,
                 onPlayClip: _playTone,
+                onPlayFullRecording: _playFullTone,
+                onPauseFullRecording: _pauseFullTone,
+                fullRecordingProgress: _fullProgress,
               ),
             ),
           ),
